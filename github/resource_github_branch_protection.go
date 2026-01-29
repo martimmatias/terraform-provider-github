@@ -122,6 +122,7 @@ func resourceGithubBranchProtection() *schema.Resource {
 			PROTECTION_REQUIRES_STATUS_CHECKS: {
 				Type:        schema.TypeList,
 				Optional:    true,
+				MaxItems:    1,
 				Description: "Enforce restrictions for required status checks.",
 				Elem: &schema.Resource{
 					Schema: map[string]*schema.Schema{
@@ -134,7 +135,30 @@ func resourceGithubBranchProtection() *schema.Resource {
 							Type:        schema.TypeSet,
 							Optional:    true,
 							Description: "The list of status checks to require in order to merge into this branch. No status checks are required by default.",
+							Deprecated:  "GitHub is deprecating the use of `contexts`. Use `checks` blocks instead.",
 							Elem:        &schema.Schema{Type: schema.TypeString},
+						},
+						PROTECTION_REQUIRED_STATUS_CHECKS_DETAILS: {
+							Type:        schema.TypeList,
+							Optional:    true,
+							Description: "Detailed required status checks with app metadata.",
+							Elem: &schema.Resource{
+								Schema: map[string]*schema.Schema{
+									PROTECTION_REQUIRED_STATUS_CHECK_CONTEXT: {
+										Type:     schema.TypeString,
+										Required: true,
+									},
+									PROTECTION_REQUIRED_STATUS_CHECK_APP_ID: {
+										Type:     schema.TypeString,
+										Optional: true,
+									},
+									PROTECTION_REQUIRED_STATUS_CHECK_APP_NAME: {
+										Type:     schema.TypeString,
+										Computed: true,
+									},
+								},
+							},
+							ConflictsWith: []string{"required_status_checks.0.contexts"},
 						},
 					},
 				},
@@ -257,6 +281,10 @@ func resourceGithubBranchProtectionCreate(d *schema.ResourceData, meta any) erro
 		LockBranch:                     githubv4.NewBoolean(githubv4.Boolean(data.LockBranch)),
 		RequireLastPushApproval:        githubv4.NewBoolean(githubv4.Boolean(data.RequireLastPushApproval)),
 	}
+	if len(data.RequiredStatusCheckInputs) > 0 {
+		input.RequiredStatusChecks = &data.RequiredStatusCheckInputs
+		input.RequiredStatusCheckContexts = nil
+	}
 
 	ctx := context.Background()
 	client := meta.(*Owner).v4client
@@ -340,6 +368,8 @@ func resourceGithubBranchProtectionRead(d *schema.ResourceData, meta any) error 
 	}
 
 	statusChecks := setStatusChecks(protection)
+	log.Printf("%v", statusChecks)
+	// 2026-01-28T19:24:28.683Z [INFO]  provider.terraform-provider-github: 2026/01/28 19:24:28 [map[contexts:[iconicc/check iconicc/gate random] strict:true]]: timestamp=2026-01-28T19:24:28.682Z
 	err = d.Set(PROTECTION_REQUIRES_STATUS_CHECKS, statusChecks)
 	if err != nil {
 		log.Printf("[DEBUG] Problem setting '%s' in %s %s branch protection (%s)", PROTECTION_REQUIRES_STATUS_CHECKS, protection.Repository.Name, protection.Pattern, d.Id())
@@ -429,6 +459,10 @@ func resourceGithubBranchProtectionUpdate(d *schema.ResourceData, meta any) erro
 		ReviewDismissalActorIDs:        githubv4NewIDSlice(githubv4IDSlice(data.ReviewDismissalActorIDs)),
 		LockBranch:                     githubv4.NewBoolean(githubv4.Boolean(data.LockBranch)),
 		RequireLastPushApproval:        githubv4.NewBoolean(githubv4.Boolean(data.RequireLastPushApproval)),
+	}
+	if len(data.RequiredStatusCheckInputs) > 0 {
+		input.RequiredStatusChecks = &data.RequiredStatusCheckInputs
+		input.RequiredStatusCheckContexts = nil
 	}
 
 	ctx := context.WithValue(context.Background(), ctxId, d.Id())

@@ -54,6 +54,14 @@ type PushActorTypes struct {
 	}
 }
 
+type RequiredStatusCheckDescription struct {
+	App struct {
+		ID   githubv4.ID
+		Name githubv4.String
+	}
+	Context githubv4.String
+}
+
 type BranchProtectionRule struct {
 	Repository struct {
 		ID   githubv4.String
@@ -86,6 +94,7 @@ type BranchProtectionRule struct {
 	RequiresLinearHistory          githubv4.Boolean
 	RequiresConversationResolution githubv4.Boolean
 	RequiresStatusChecks           githubv4.Boolean
+	RequiredStatusChecks           []RequiredStatusCheckDescription
 	RequiresStrictStatusChecks     githubv4.Boolean
 	RestrictsPushes                githubv4.Boolean
 	RestrictsReviewDismissals      githubv4.Boolean
@@ -106,6 +115,7 @@ type BranchProtectionResourceData struct {
 	PushActorIDs                   []string
 	RepositoryID                   string
 	RequiredApprovingReviewCount   int
+	RequiredStatusCheckInputs      []githubv4.RequiredStatusCheckInput
 	RequiredStatusCheckContexts    []string
 	RequiresApprovingReviews       bool
 	RequiresCodeOwnerReviews       bool
@@ -231,6 +241,37 @@ func branchProtectionResourceData(d *schema.ResourceData, meta any) (BranchProte
 			}
 
 			data.RequiredStatusCheckContexts = expandNestedSet(m, PROTECTION_REQUIRED_STATUS_CHECK_CONTEXTS)
+
+			if checksRaw, ok := m[PROTECTION_REQUIRED_STATUS_CHECKS_DETAILS]; ok {
+				checks := checksRaw.([]any)
+				if len(checks) > 0 {
+					inputs := make([]githubv4.RequiredStatusCheckInput, 0, len(checks))
+					for _, checkRaw := range checks {
+						if checkRaw == nil {
+							continue
+						}
+						checkMap := checkRaw.(map[string]any)
+						context, ok := checkMap[PROTECTION_REQUIRED_STATUS_CHECK_CONTEXT].(string)
+						if !ok || context == "" {
+							return BranchProtectionResourceData{}, fmt.Errorf("error %s requires %s", PROTECTION_REQUIRED_STATUS_CHECKS_DETAILS, PROTECTION_REQUIRED_STATUS_CHECK_CONTEXT)
+						}
+						input := githubv4.RequiredStatusCheckInput{
+							Context: githubv4.String(context),
+						}
+						if appIDRaw, ok := checkMap[PROTECTION_REQUIRED_STATUS_CHECK_APP_ID]; ok {
+							if appIDStr, ok := appIDRaw.(string); ok && appIDStr != "" {
+								appID := githubv4.ID(appIDStr)
+								input.AppID = &appID
+							}
+						}
+						inputs = append(inputs, input)
+					}
+					if len(inputs) > 0 {
+						data.RequiredStatusCheckInputs = inputs
+						data.RequiredStatusCheckContexts = nil
+					}
+				}
+			}
 		}
 	}
 
@@ -520,10 +561,40 @@ func setStatusChecks(protection BranchProtectionRule) any {
 		return nil
 	}
 
+	contexts := make([]string, 0, len(protection.RequiredStatusCheckContexts))
+	var details []any
+	if len(protection.RequiredStatusChecks) > 0 {
+		contexts = make([]string, 0, len(protection.RequiredStatusChecks))
+		details = make([]any, 0, len(protection.RequiredStatusChecks))
+		for _, check := range protection.RequiredStatusChecks {
+			if check.Context != "" {
+				contexts = append(contexts, string(check.Context))
+			}
+
+			entry := map[string]any{
+				PROTECTION_REQUIRED_STATUS_CHECK_CONTEXT: string(check.Context),
+			}
+			if check.App.ID != "" {
+				if idStr, ok := check.App.ID.(string); ok {
+					entry[PROTECTION_REQUIRED_STATUS_CHECK_APP_ID] = idStr
+				}
+			}
+			if check.App.Name != "" {
+				entry[PROTECTION_REQUIRED_STATUS_CHECK_APP_NAME] = string(check.App.Name)
+			}
+			details = append(details, entry)
+		}
+	} else {
+		for _, context := range protection.RequiredStatusCheckContexts {
+			contexts = append(contexts, string(context))
+		}
+	}
+
 	statusChecks := []any{
 		map[string]any{
 			PROTECTION_REQUIRES_STRICT_STATUS_CHECKS:  protection.RequiresStrictStatusChecks,
-			PROTECTION_REQUIRED_STATUS_CHECK_CONTEXTS: protection.RequiredStatusCheckContexts,
+			PROTECTION_REQUIRED_STATUS_CHECK_CONTEXTS: contexts,
+			PROTECTION_REQUIRED_STATUS_CHECKS_DETAILS: details,
 		},
 	}
 
